@@ -1,16 +1,16 @@
 use std::{rc::Rc, sync::LazyLock, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Bounds, BoxShadow, ClickEvent, Edges,
-    FocusHandle, Hsla, InteractiveElement, IntoElement, KeyBinding, MouseButton, ParentElement,
-    Pixels, Point, RenderOnce, SharedString, StyleRefinement, Styled, Window, WindowControlArea,
-    actions, anchored, div, hsla, point, prelude::FluentBuilder, px,
+    Animation, AnimationExt as _, AnyElement, App, BlurEffect, Bounds, BoxShadow, ClickEvent,
+    Edges, FocusHandle, Hsla, InteractiveElement, IntoElement, KeyBinding, MouseButton,
+    ParentElement, Pixels, Point, RenderOnce, SharedString, StyleRefinement, Styled, Window,
+    WindowControlArea, actions, anchored, div, fill, hsla, point, prelude::FluentBuilder, px,
 };
 use rust_i18n::t;
 
 use crate::{
-    ActiveTheme as _, FocusTrapElement as _, IconName, Root, Sizable as _, StyledExt,
-    TITLE_BAR_HEIGHT, WindowExt as _,
+    ActiveTheme as _, ElementExt as _, FocusTrapElement as _, IconName, Root, Sizable as _,
+    StyledExt, TITLE_BAR_HEIGHT, WindowExt as _,
     animation::cubic_bezier,
     button::{Button, ButtonVariant, ButtonVariants as _},
     dialog::{DialogContent, DialogTitle},
@@ -176,6 +176,7 @@ pub(crate) struct DialogProps {
     close_button: bool,
 
     overlay: bool,
+    overlay_blur: Option<BlurEffect>,
     overlay_closable: bool,
     pub(crate) overlay_visible: bool,
     keyboard: bool,
@@ -188,6 +189,7 @@ impl Default for DialogProps {
             width: px(448.),
             max_width: None,
             overlay: true,
+            overlay_blur: None,
             keyboard: true,
             overlay_visible: false,
             close_button: true,
@@ -357,6 +359,18 @@ impl Dialog {
         self
     }
 
+    /// Set the backdrop blur effect for the overlay.
+    pub fn overlay_blur(mut self, effect: BlurEffect) -> Self {
+        self.props.overlay_blur = Some(effect);
+        self
+    }
+
+    /// Set the backdrop blur radius for the overlay.
+    pub fn overlay_blur_radius(mut self, radius: impl Into<Pixels>) -> Self {
+        self.props.overlay_blur = Some(BlurEffect::new(radius.into()));
+        self
+    }
+
     /// Set the overlay closable of the dialog, defaults to `true`.
     ///
     /// When the overlay is clicked, the dialog will be closed.
@@ -372,7 +386,7 @@ impl Dialog {
     }
 
     pub(crate) fn has_overlay(&self) -> bool {
-        self.props.overlay
+        self.props.overlay || self.props.overlay_blur.is_some()
     }
 
     pub(crate) fn with_props(mut self, props: DialogProps) -> Self {
@@ -479,6 +493,12 @@ impl RenderOnce for Dialog {
 
         let animation =
             Animation::new(*ANIMATION_DURATION).with_easing(cubic_bezier(0.32, 0.72, 0., 1.));
+        let overlay_blur = self
+            .props
+            .overlay_visible
+            .then_some(self.props.overlay_blur)
+            .flatten();
+        let overlay = self.props.overlay;
 
         anchored()
             .position(point(window_paddings.left, window_paddings.top))
@@ -489,8 +509,15 @@ impl RenderOnce for Dialog {
                     .occlude()
                     .w(view_size.width)
                     .h(view_size.height)
-                    .when(self.props.overlay_visible, |this| {
-                        this.bg(overlay_color(self.props.overlay, cx))
+                    .when(
+                        self.props.overlay_visible && overlay_blur.is_none(),
+                        |this| this.bg(overlay_color(self.props.overlay, cx)),
+                    )
+                    .when_some(overlay_blur, |this, effect| {
+                        this.on_paint(move |bounds, window, cx| {
+                            window.paint_blur_rect(bounds, (0.).into(), effect);
+                            window.paint_quad(fill(bounds, overlay_color(overlay, cx)));
+                        })
                     })
                     .when(self.props.overlay, |this| {
                         // Only the last dialog owns the `mouse down - close dialog` event.
