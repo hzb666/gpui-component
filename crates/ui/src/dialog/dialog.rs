@@ -1,8 +1,8 @@
 use std::{rc::Rc, sync::LazyLock, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, BlurEffect, Bounds, BoxShadow, ClickEvent,
-    Edges, FocusHandle, Hsla, InteractiveElement, IntoElement, KeyBinding, MouseButton,
+    Animation, AnimationExt as _, AnyElement, App, BackdropBlurEffect, Bounds, BoxShadow,
+    ClickEvent, Edges, FocusHandle, Hsla, InteractiveElement, IntoElement, KeyBinding, MouseButton,
     ParentElement, Pixels, Point, RenderOnce, SharedString, StyleRefinement, Styled, Window,
     WindowControlArea, actions, anchored, div, fill, hsla, point, prelude::FluentBuilder, px,
 };
@@ -176,7 +176,7 @@ pub(crate) struct DialogProps {
     close_button: bool,
 
     overlay: bool,
-    overlay_blur: Option<BlurEffect>,
+    overlay_blur: Option<BackdropBlurEffect>,
     overlay_closable: bool,
     pub(crate) overlay_visible: bool,
     keyboard: bool,
@@ -360,14 +360,14 @@ impl Dialog {
     }
 
     /// Set the backdrop blur effect for the overlay.
-    pub fn overlay_blur(mut self, effect: BlurEffect) -> Self {
+    pub fn overlay_blur(mut self, effect: BackdropBlurEffect) -> Self {
         self.props.overlay_blur = Some(effect);
         self
     }
 
     /// Set the backdrop blur radius for the overlay.
     pub fn overlay_blur_radius(mut self, radius: impl Into<Pixels>) -> Self {
-        self.props.overlay_blur = Some(BlurEffect::new(radius.into()));
+        self.props.overlay_blur = Some(BackdropBlurEffect::new(radius.into()));
         self
     }
 
@@ -499,6 +499,7 @@ impl RenderOnce for Dialog {
             .then_some(self.props.overlay_blur)
             .flatten();
         let overlay = self.props.overlay;
+        let has_overlay = self.has_overlay();
 
         anchored()
             .position(point(window_paddings.left, window_paddings.top))
@@ -515,11 +516,11 @@ impl RenderOnce for Dialog {
                     )
                     .when_some(overlay_blur, |this, effect| {
                         this.on_paint(move |bounds, window, cx| {
-                            window.paint_blur_rect(bounds, (0.).into(), effect);
+                            window.paint_backdrop_blur_rect(bounds, (0.).into(), effect);
                             window.paint_quad(fill(bounds, overlay_color(overlay, cx)));
                         })
                     })
-                    .when(self.props.overlay, |this| {
+                    .when(has_overlay, |this| {
                         // Only the last dialog owns the `mouse down - close dialog` event.
                         if (self.layer_ix + 1) != Root::read(window, cx).active_dialogs.len() {
                             return this;

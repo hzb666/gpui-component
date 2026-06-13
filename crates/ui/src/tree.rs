@@ -1,10 +1,10 @@
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 use gpui::{
-    App, Context, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
-    ListSizingBehavior, MouseButton, ParentElement, Render, RenderOnce, SharedString,
-    StyleRefinement, Styled, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _,
-    uniform_list,
+    App, Context, ElementId, Entity, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
+    KeyBinding, ListSizingBehavior, MouseButton, ParentElement, Pixels, Render, RenderOnce,
+    SharedString, StyleRefinement, Styled, UniformListScrollHandle, Window, div,
+    prelude::FluentBuilder as _, px, uniform_list,
 };
 
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
     actions::{Confirm, SelectDown, SelectLeft, SelectRight, SelectUp},
     list::ListItem,
     menu::{ContextMenuExt as _, PopupMenu},
-    scroll::ScrollableElement,
+    scroll::Scrollbar,
 };
 
 const CONTEXT: &str = "Tree";
@@ -202,6 +202,7 @@ pub struct TreeState {
     context_menu_builder: Option<
         Rc<dyn Fn(usize, &TreeEntry, PopupMenu, &mut Window, &mut Context<TreeState>) -> PopupMenu>,
     >,
+    scrollbar_lane_width: Option<Pixels>,
 }
 
 impl TreeState {
@@ -215,6 +216,7 @@ impl TreeState {
             entries: Vec::new(),
             render_item: Rc::new(|_, _, _, _, _| ListItem::new(0)),
             context_menu_builder: None,
+            scrollbar_lane_width: None,
         }
     }
 
@@ -469,6 +471,9 @@ impl Render for TreeState {
 
                             let el = div()
                                 .id(ix)
+                                .when_some(state.scrollbar_lane_width, |this, width| {
+                                    this.pr(width)
+                                })
                                 .child(
                                     item.disabled(entry.item().is_disabled())
                                         .selected(selected)
@@ -517,6 +522,9 @@ pub struct Tree {
     context_menu_builder: Option<
         Rc<dyn Fn(usize, &TreeEntry, PopupMenu, &mut Window, &mut Context<TreeState>) -> PopupMenu>,
     >,
+    scrollbar_thumb_color: Option<Hsla>,
+    scrollbar_thumb_width: Option<Pixels>,
+    scrollbar_lane_width: Option<Pixels>,
 }
 
 impl Tree {
@@ -532,7 +540,32 @@ impl Tree {
                 render_item(ix, item, selected, window, app)
             }),
             context_menu_builder: None,
+            scrollbar_thumb_color: None,
+            scrollbar_thumb_width: None,
+            scrollbar_lane_width: None,
         }
+    }
+
+    /// Set the normal scrollbar thumb color for recent-scroll and rail-hover states.
+    pub fn scrollbar_thumb_color(mut self, color: Hsla) -> Self {
+        self.scrollbar_thumb_color = Some(color);
+        self
+    }
+
+    /// Set the rendered scrollbar thumb width while keeping the hit area unchanged.
+    pub fn scrollbar_thumb_width(mut self, width: Pixels) -> Self {
+        self.scrollbar_thumb_width = Some(width);
+        self
+    }
+
+    /// Extend the internal scroll hitbox to the right by `width`.
+    ///
+    /// This keeps the tree's layout width unchanged while allowing the scrollbar to live in
+    /// adjacent visual gutter space. Item renderers can use the same width as a right margin so
+    /// row backgrounds stop before the gutter.
+    pub fn scrollbar_lane_width(mut self, width: Pixels) -> Self {
+        self.scrollbar_lane_width = Some(width);
+        self
     }
 
     /// Add a context menu to the tree.
@@ -559,27 +592,74 @@ impl Styled for Tree {
 
 impl RenderOnce for Tree {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus_handle = self.state.read(cx).focus_handle.clone();
-        let scroll_handle = self.state.read(cx).scroll_handle.clone();
+        let state = self.state.clone();
+        let focus_handle = state.read(cx).focus_handle.clone();
+        let scroll_handle = state.read(cx).scroll_handle.clone();
 
-        self.state.update(cx, |state, _| {
+        state.update(cx, |state, _| {
             state.render_item = self.render_item;
             state.context_menu_builder = self.context_menu_builder;
+            state.scrollbar_lane_width = self.scrollbar_lane_width;
         });
+
+        let scrollbar = {
+            let scrollbar = Scrollbar::vertical(&scroll_handle);
+            let scrollbar = if let Some(color) = self.scrollbar_thumb_color {
+                scrollbar.thumb_color(color)
+            } else {
+                scrollbar
+            };
+            if let Some(width) = self.scrollbar_thumb_width {
+                scrollbar.thumb_width(width)
+            } else {
+                scrollbar
+            }
+        };
+
+        let body = div()
+            .relative()
+            .size_full()
+            .child(state.clone())
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .child(scrollbar),
+            );
+
+        let body = if let Some(width) = self.scrollbar_lane_width {
+            if width > px(0.) {
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right(-width)
+                    .bottom_0()
+                    .child(body)
+                    .into_any_element()
+            } else {
+                body.into_any_element()
+            }
+        } else {
+            body.into_any_element()
+        };
 
         div()
             .id(self.id)
             .key_context(CONTEXT)
             .track_focus(&focus_handle)
-            .on_action(window.listener_for(&self.state, TreeState::on_action_confirm))
-            .on_action(window.listener_for(&self.state, TreeState::on_action_left))
-            .on_action(window.listener_for(&self.state, TreeState::on_action_right))
-            .on_action(window.listener_for(&self.state, TreeState::on_action_up))
-            .on_action(window.listener_for(&self.state, TreeState::on_action_down))
+            .on_action(window.listener_for(&state, TreeState::on_action_confirm))
+            .on_action(window.listener_for(&state, TreeState::on_action_left))
+            .on_action(window.listener_for(&state, TreeState::on_action_right))
+            .on_action(window.listener_for(&state, TreeState::on_action_up))
+            .on_action(window.listener_for(&state, TreeState::on_action_down))
+            .relative()
             .size_full()
-            .child(self.state)
             .refine_style(&self.style)
-            .vertical_scrollbar(&scroll_handle)
+            .child(body)
     }
 }
 

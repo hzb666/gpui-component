@@ -4,11 +4,11 @@ use instant::{Duration, Instant};
 
 use crate::{ActiveTheme, AxisExt};
 use gpui::{
-    Anchor, App, Axis, BorderStyle, Bounds, ContentMask, CursorStyle, Edges, Element, ElementId,
-    GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement, IsZero,
-    LayoutId, ListState, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    Position, ScrollHandle, ScrollWheelEvent, Size, Style, UniformListScrollHandle, Window, fill,
-    point, px, relative, size,
+    Anchor, App, Axis, BorderStyle, Bounds, ContentMask, Corners, CursorStyle, Edges, Element,
+    ElementId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement,
+    IsZero, LayoutId, ListState, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels,
+    Point, Position, ScrollHandle, ScrollWheelEvent, Size, Style, UniformListScrollHandle, Window,
+    fill, point, px, relative, size,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -307,6 +307,8 @@ pub struct Scrollbar {
     pub(crate) id: ElementId,
     axis: ScrollbarAxis,
     scrollbar_show: Option<ScrollbarShow>,
+    thumb_color: Option<Hsla>,
+    thumb_width: Option<Pixels>,
     scroll_handle: Rc<dyn ScrollbarHandle>,
     scroll_size: Option<Size<Pixels>>,
     /// Maximum frames per second for scrolling by drag. Default is 120 FPS.
@@ -327,6 +329,8 @@ impl Scrollbar {
             id: ElementId::CodeLocation(*caller),
             axis: ScrollbarAxis::Both,
             scrollbar_show: None,
+            thumb_color: None,
+            thumb_width: None,
             scroll_handle: Rc::new(scroll_handle.clone()),
             max_fps: 120,
             scroll_size: None,
@@ -359,6 +363,18 @@ impl Scrollbar {
         self
     }
 
+    /// Set the normal thumb color used for recent-scroll and rail-hover states.
+    pub fn thumb_color(mut self, thumb_color: Hsla) -> Self {
+        self.thumb_color = Some(thumb_color);
+        self
+    }
+
+    /// Set the rendered thumb width while keeping the scrollbar hit area unchanged.
+    pub fn thumb_width(mut self, thumb_width: Pixels) -> Self {
+        self.thumb_width = Some(thumb_width);
+        self
+    }
+
     /// Set a special scroll size of the content area, default is None.
     ///
     /// Default will sync the `content_size` from `scroll_handle`.
@@ -388,48 +404,65 @@ impl Scrollbar {
         WIDTH
     }
 
-    fn style_for_active(cx: &App) -> (Hsla, Hsla, Hsla, Pixels, Pixels, Pixels) {
+    fn normal_thumb_color(&self, cx: &App) -> Hsla {
+        self.thumb_color.unwrap_or(cx.theme().scrollbar_thumb)
+    }
+
+    fn thumb_metrics(&self, scrollbar_show: ScrollbarShow) -> (Pixels, Pixels, Pixels) {
+        let Some(width) = self.thumb_width else {
+            return match scrollbar_show {
+                ScrollbarShow::Scrolling => (THUMB_WIDTH, THUMB_INSET, THUMB_RADIUS),
+                _ => (THUMB_ACTIVE_WIDTH, THUMB_ACTIVE_INSET, THUMB_ACTIVE_RADIUS),
+            };
+        };
+
+        let inset = px(((WIDTH - width).as_f32() / 2.).max(0.));
+        let radius = px(width.as_f32() / 2.);
+        (width, inset, radius)
+    }
+
+    fn style_for_active(&self, cx: &App) -> (Hsla, Hsla, Hsla, Pixels, Pixels, Pixels) {
+        let (width, inset, radius) = self.thumb_metrics(ScrollbarShow::Hover);
         (
             cx.theme().scrollbar_thumb_hover,
             cx.theme().scrollbar,
             cx.theme().border,
-            THUMB_ACTIVE_WIDTH,
-            THUMB_ACTIVE_INSET,
-            THUMB_ACTIVE_RADIUS,
+            width,
+            inset,
+            radius,
         )
     }
 
-    fn style_for_hovered_thumb(cx: &App) -> (Hsla, Hsla, Hsla, Pixels, Pixels, Pixels) {
+    fn style_for_hovered_thumb(&self, cx: &App) -> (Hsla, Hsla, Hsla, Pixels, Pixels, Pixels) {
+        let (width, inset, radius) = self.thumb_metrics(ScrollbarShow::Hover);
         (
             cx.theme().scrollbar_thumb_hover,
             cx.theme().scrollbar,
             cx.theme().border,
-            THUMB_ACTIVE_WIDTH,
-            THUMB_ACTIVE_INSET,
-            THUMB_ACTIVE_RADIUS,
+            width,
+            inset,
+            radius,
         )
     }
 
-    fn style_for_hovered_bar(cx: &App) -> (Hsla, Hsla, Hsla, Pixels, Pixels, Pixels) {
+    fn style_for_hovered_bar(&self, cx: &App) -> (Hsla, Hsla, Hsla, Pixels, Pixels, Pixels) {
+        let (width, inset, radius) = self.thumb_metrics(ScrollbarShow::Hover);
         (
-            cx.theme().scrollbar_thumb,
+            self.normal_thumb_color(cx),
             cx.theme().scrollbar,
             gpui::transparent_black(),
-            THUMB_ACTIVE_WIDTH,
-            THUMB_ACTIVE_INSET,
-            THUMB_ACTIVE_RADIUS,
+            width,
+            inset,
+            radius,
         )
     }
 
     fn style_for_normal(&self, cx: &App) -> (Hsla, Hsla, Hsla, Pixels, Pixels, Pixels) {
         let scrollbar_show = self.scrollbar_show.unwrap_or(cx.theme().scrollbar_show);
-        let (width, inset, radius) = match scrollbar_show {
-            ScrollbarShow::Scrolling => (THUMB_WIDTH, THUMB_INSET, THUMB_RADIUS),
-            _ => (THUMB_ACTIVE_WIDTH, THUMB_ACTIVE_INSET, THUMB_ACTIVE_RADIUS),
-        };
+        let (width, inset, radius) = self.thumb_metrics(scrollbar_show);
 
         (
-            cx.theme().scrollbar_thumb,
+            self.normal_thumb_color(cx),
             cx.theme().scrollbar,
             gpui::transparent_black(),
             width,
@@ -440,10 +473,7 @@ impl Scrollbar {
 
     fn style_for_idle(&self, cx: &App) -> (Hsla, Hsla, Hsla, Pixels, Pixels, Pixels) {
         let scrollbar_show = self.scrollbar_show.unwrap_or(cx.theme().scrollbar_show);
-        let (width, inset, radius) = match scrollbar_show {
-            ScrollbarShow::Scrolling => (THUMB_WIDTH, THUMB_INSET, THUMB_RADIUS),
-            _ => (THUMB_ACTIVE_WIDTH, THUMB_ACTIVE_INSET, THUMB_ACTIVE_RADIUS),
-        };
+        let (width, inset, radius) = self.thumb_metrics(scrollbar_show);
 
         (
             gpui::transparent_black(),
@@ -527,9 +557,13 @@ impl Element for Scrollbar {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let hitbox = window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            window.insert_hitbox(bounds, HitboxBehavior::Normal)
-        });
+        let hitbox = window.with_content_mask(
+            Some(ContentMask {
+                bounds,
+                corner_radii: Corners::default(),
+            }),
+            |window| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        );
 
         let state = window
             .use_state(cx, |_, _| ScrollbarState::default())
@@ -609,20 +643,20 @@ impl Element for Scrollbar {
 
             let (thumb_bg, bar_bg, bar_border, thumb_width, inset, radius) =
                 if state.get().dragged_axis == Some(axis) {
-                    Self::style_for_active(cx)
+                    self.style_for_active(cx)
                 } else if is_hover_to_show && (is_hovered_on_bar || is_hovered_on_thumb) {
                     if is_hovered_on_thumb {
-                        Self::style_for_hovered_thumb(cx)
+                        self.style_for_hovered_thumb(cx)
                     } else {
-                        Self::style_for_hovered_bar(cx)
+                        self.style_for_hovered_bar(cx)
                     }
                 } else if is_offset_changed {
                     self.style_for_normal(cx)
                 } else if is_always_to_show {
                     if is_hovered_on_thumb {
-                        Self::style_for_hovered_thumb(cx)
+                        self.style_for_hovered_thumb(cx)
                     } else {
-                        Self::style_for_hovered_bar(cx)
+                        self.style_for_hovered_bar(cx)
                     }
                 } else {
                     let mut idle_state = self.style_for_idle(cx);
@@ -632,12 +666,12 @@ impl Element for Scrollbar {
                         if is_hovered_on_bar {
                             state.set(state.get().with_last_scroll_time(Some(Instant::now())));
                             idle_state = if is_hovered_on_thumb {
-                                Self::style_for_hovered_thumb(cx)
+                                self.style_for_hovered_thumb(cx)
                             } else {
-                                Self::style_for_hovered_bar(cx)
+                                self.style_for_hovered_bar(cx)
                             };
                         } else if elapsed < FADE_OUT_DELAY {
-                            idle_state.0 = cx.theme().scrollbar_thumb;
+                            idle_state.0 = self.normal_thumb_color(cx);
 
                             if !state.get().idle_timer_scheduled {
                                 let state = state.clone();
@@ -654,7 +688,7 @@ impl Element for Scrollbar {
                             }
                         } else if elapsed < FADE_OUT_DURATION {
                             let opacity = 1.0 - (elapsed - FADE_OUT_DELAY).powi(10);
-                            idle_state.0 = cx.theme().scrollbar_thumb.opacity(opacity);
+                            idle_state.0 = self.normal_thumb_color(cx).opacity(opacity);
 
                             window.request_animation_frame();
                         }
@@ -694,9 +728,13 @@ impl Element for Scrollbar {
                 )
             };
 
-            let bar_hitbox = window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
-            });
+            let bar_hitbox = window.with_content_mask(
+                Some(ContentMask {
+                    bounds,
+                    corner_radii: Corners::default(),
+                }),
+                |window| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+            );
 
             states.push(AxisPrepaintState {
                 axis,
@@ -752,6 +790,7 @@ impl Element for Scrollbar {
         window.with_content_mask(
             Some(ContentMask {
                 bounds: hitbox_bounds,
+                corner_radii: Corners::default(),
             }),
             |window| {
                 for state in prepaint.states.iter() {
@@ -804,9 +843,10 @@ impl Element for Scrollbar {
                     window.on_mouse_event({
                         let state = scrollbar_state.clone();
                         let scroll_handle = self.scroll_handle.clone();
+                        let hitbox = prepaint.hitbox.clone();
 
-                        move |event: &ScrollWheelEvent, phase, _, cx| {
-                            if phase.bubble() && hitbox_bounds.contains(&event.position) {
+                        move |_: &ScrollWheelEvent, phase, window, cx| {
+                            if phase.bubble() && hitbox.should_handle_scroll(window) {
                                 if scroll_handle.offset() != state.get().last_scroll_offset {
                                     state.set(state.get().with_last_scroll(
                                         scroll_handle.offset(),
@@ -821,12 +861,16 @@ impl Element for Scrollbar {
                     let safe_range = (-scroll_area_size + container_size)..px(0.);
 
                     if is_hover_to_show || is_visible {
+                        let bar_hitbox = state.bar_hitbox.clone();
                         window.on_mouse_event({
                             let state = scrollbar_state.clone();
                             let scroll_handle = self.scroll_handle.clone();
 
-                            move |event: &MouseDownEvent, phase, _, cx| {
-                                if phase.bubble() && bounds.contains(&event.position) {
+                            move |event: &MouseDownEvent, phase, window, cx| {
+                                if phase.bubble()
+                                    && bar_hitbox.is_hovered(window)
+                                    && bounds.contains(&event.position)
+                                {
                                     cx.stop_propagation();
 
                                     if thumb_bounds.contains(&event.position) {
@@ -869,18 +913,21 @@ impl Element for Scrollbar {
                         });
                     }
 
+                    let bar_hitbox = state.bar_hitbox.clone();
                     window.on_mouse_event({
                         let scroll_handle = self.scroll_handle.clone();
                         let state = scrollbar_state.clone();
                         let max_fps_duration = Duration::from_millis((1000 / self.max_fps) as u64);
 
-                        move |event: &MouseMoveEvent, _, _, cx| {
+                        move |event: &MouseMoveEvent, phase, window, cx| {
                             let mut notify = false;
+                            let hoverable = phase.bubble() && bar_hitbox.is_hovered(window);
                             // When is hover to show mode or it was visible,
                             // we need to update the hovered state and increase the last_scroll_time.
                             let need_hover_to_update = is_hover_to_show || is_visible;
                             // Update hovered state for scrollbar
-                            if bounds.contains(&event.position) && need_hover_to_update {
+                            if hoverable && bounds.contains(&event.position) && need_hover_to_update
+                            {
                                 state.set(state.get().with_hovered(Some(axis)));
 
                                 if state.get().hovered_axis != Some(axis) {
@@ -896,7 +943,7 @@ impl Element for Scrollbar {
                             }
 
                             // Update hovered state for scrollbar thumb
-                            if thumb_bounds.contains(&event.position) {
+                            if hoverable && thumb_bounds.contains(&event.position) {
                                 if state.get().hovered_on_thumb != Some(axis) {
                                     state.set(state.get().with_hovered_on_thumb(Some(axis)));
                                     notify = true;

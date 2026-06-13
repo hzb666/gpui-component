@@ -6,9 +6,10 @@ use wry::{
 };
 
 use gpui::{
-    App, Bounds, ContentMask, DismissEvent, Element, ElementId, Entity, EventEmitter, FocusHandle,
-    Focusable, GlobalElementId, Hitbox, InteractiveElement, IntoElement, LayoutId, MouseDownEvent,
-    ParentElement as _, Pixels, Render, Size, Style, Styled as _, Window, canvas, div,
+    App, Bounds, ContentMask, Corners, DismissEvent, Element, ElementId, Entity, EventEmitter,
+    FocusHandle, Focusable, GlobalElementId, Hitbox, InteractiveElement, IntoElement, LayoutId,
+    MouseDownEvent, ParentElement as _, Pixels, Render, Size, Style, Styled as _, Window, canvas,
+    div,
 };
 
 /// A webview based on wry WebView.
@@ -214,14 +215,20 @@ impl Element for WebViewElement {
         _: &mut App,
     ) {
         let bounds = hitbox.clone().map(|h| h.bounds).unwrap_or(bounds);
-        window.with_content_mask(Some(ContentMask { bounds }), |window| {
-            let webview = self.view.clone();
-            window.on_mouse_event(move |event: &MouseDownEvent, _, _, _| {
-                if !bounds.contains(&event.position) {
-                    // Click white space to blur the input focus
-                    let _ = webview.focus_parent();
-                }
-            });
-        });
+        window.with_content_mask(
+            Some(ContentMask {
+                bounds,
+                corner_radii: Corners::default(),
+            }),
+            |window| {
+                let webview = self.view.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, _, _, _| {
+                    if !bounds.contains(&event.position) {
+                        // Click white space to blur the input focus
+                        let _ = webview.focus_parent();
+                    }
+                });
+            },
+        );
     }
 }

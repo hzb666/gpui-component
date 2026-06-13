@@ -18,7 +18,7 @@ use std::{
 };
 
 use gpui::{
-    Along, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, Context,
+    Along, AnyElement, App, AvailableSpace, Axis, Bounds, ContentMask, Context, Corners,
     DeferredScrollToItem, Div, Element, ElementId, Entity, GlobalElementId, Half, Hitbox,
     InteractiveElement, IntoElement, IsZero as _, ListSizingBehavior, Pixels, Point, Render,
     ScrollHandle, ScrollStrategy, Size, Stateful, StatefulInteractiveElement, StyleRefinement,
@@ -688,7 +688,10 @@ impl Element for VirtualList {
 
                     let items = (self.render_items)(visible_range.clone(), window, cx);
 
-                    let content_mask = ContentMask { bounds };
+                    let content_mask = ContentMask {
+                        bounds,
+                        corner_radii: Corners::default(),
+                    };
                     window.with_content_mask(Some(content_mask), |window| {
                         for (mut item, ix) in items.into_iter().zip(visible_range.clone()) {
                             let item_origin = match self.axis {
